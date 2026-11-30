@@ -1,6 +1,8 @@
 package com.vaishnava.alarm
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -16,8 +18,6 @@ class PowerMenuPreventionService : AccessibilityService() {
 
     companion object {
         private const val TAG = "PowerMenuPrevention"
-        private const val PREFS_NAME = "direct_boot_alarm_prefs"
-        private const val CURRENT_ALARM_ID_KEY = "current_alarm_id"
         private const val POWER_OFF_PREFS_NAME = "prevent_power_off_prefs"
 
         @Volatile
@@ -25,13 +25,50 @@ class PowerMenuPreventionService : AccessibilityService() {
 
         // startForegroundService() has to become a running alarm within this time.
         private const val ALARM_START_WINDOW_MS = 10_000L
+        // Time to finish setting up an alarm (missions, face) after the service was switched on for it.
+        private const val SETUP_WINDOW_MS = 10 * 60_000L
+
+        // In memory on purpose: an id left on disk by a killed process would look like a ringing alarm.
+        @Volatile
+        private var ringingAlarmId = -1
 
         @Volatile
         private var alarmStartingUntilMs = 0L
 
-        /** An alarm was asked to start; its service has not stored current_alarm_id yet. */
+        @Volatile
+        private var setupUntilMs = 0L
+
+        // The check was wanted while the service was on but not connected yet (cold start).
+        @Volatile
+        private var checkWhenConnected = false
+
+        /** An alarm was asked to start; its service is not ringing it yet. */
         fun onAlarmStarting() {
             alarmStartingUntilMs = SystemClock.elapsedRealtime() + ALARM_START_WINDOW_MS
+        }
+
+        fun onAlarmRinging(alarmId: Int) {
+            ringingAlarmId = alarmId
+            alarmStartingUntilMs = 0L
+        }
+
+        fun onAlarmStopped() {
+            ringingAlarmId = -1
+            alarmStartingUntilMs = 0L
+        }
+
+        /** The user is setting up an alarm that needs the service and is not stored yet. */
+        fun holdForSetup(context: android.content.Context) {
+            setupUntilMs = SystemClock.elapsedRealtime() + SETUP_WINDOW_MS
+            val appContext = context.applicationContext
+            // Nothing saved by then: check again.
+            Handler(Looper.getMainLooper()).postDelayed({ turnOffIfUnused(appContext) }, SETUP_WINDOW_MS + 1_000L)
+        }
+
+        /** The alarm was saved, or its setup was given up. */
+        fun endSetup(context: android.content.Context) {
+            setupUntilMs = 0L
+            turnOffIfUnused(context)
         }
 
         /** Whether any enabled alarm has Prevent Power Off switched on. A finished one-time alarm is disabled. */
@@ -50,22 +87,40 @@ class PowerMenuPreventionService : AccessibilityService() {
          */
         fun turnOff(): Boolean {
             val service = running ?: return false
-            if (!mayTurnOff(service.getAlarmId(), alarmStartingUntilMs, SystemClock.elapsedRealtime())) return false
+            if (!mayTurnOff(ringingAlarmId, alarmStartingUntilMs, SystemClock.elapsedRealtime())) return false
             service.disableSelf()
             return true
         }
 
         /** Keeps the service off when no enabled alarm uses it: UPI apps block payments while it is on. */
-        fun turnOffIfUnused(context: android.content.Context) {
-            if (running == null) return
+        fun turnOffIfUnused(context: android.content.Context, alarms: List<Alarm>? = null) {
+            if (running == null) {
+                checkWhenConnected = isAccessibilityEnabled(context)
+                return
+            }
+            if (SystemClock.elapsedRealtime() < setupUntilMs) return
             // Unreadable (before the first unlock) counts as needed.
             val needed = runCatching {
-                isNeeded(context, AlarmStorage(context.applicationContext).getAlarms())
+                isNeeded(context, alarms ?: AlarmStorage(context.applicationContext).getAlarms())
             }.getOrDefault(true)
             if (!needed) turnOff()
         }
 
-        /** Alarm ids are used again: a new alarm must not take over a deleted alarm's setting. */
+        /** Settings of alarms that are not stored any more. Ids are used again, so they must not stay. */
+        fun staleSettings(keys: Set<String>, alarmIds: Set<Int>): List<String> =
+            keys.filter { it.removePrefix("alarm_").toIntOrNull()?.let { id -> id !in alarmIds } ?: false }
+
+        /** The stored alarm list changed. */
+        fun onAlarmsSaved(context: android.content.Context, alarms: List<Alarm>) {
+            runCatching {
+                val prefs = context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE)
+                val stale = staleSettings(prefs.all.keys, alarms.mapTo(mutableSetOf()) { it.id })
+                if (stale.isNotEmpty()) prefs.edit().apply { stale.forEach { remove(it) } }.apply()
+            }
+            turnOffIfUnused(context, alarms)
+        }
+
+        /** A new alarm must not take over the setting of an older alarm with the same id. */
         fun forgetAlarm(context: android.content.Context, alarmId: Int) {
             runCatching {
                 context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE).edit().remove("alarm_$alarmId").apply()
@@ -104,6 +159,10 @@ class PowerMenuPreventionService : AccessibilityService() {
 
     override fun onServiceConnected() {
         running = this
+        if (checkWhenConnected) {
+            checkWhenConnected = false
+            turnOffIfUnused(this)
+        }
     }
 
     override fun onDestroy() {
@@ -115,13 +174,8 @@ class PowerMenuPreventionService : AccessibilityService() {
         try {
             if (event == null) return
 
-            // Get alarm ID and check if ringing
-            val alarmId = try {
-                getAlarmId()
-            } catch (e: Exception) {
-                Log.w(TAG, "Alarm ID check exception: ${e.message}")
-                -1
-            }
+            // Only while an alarm is ringing
+            val alarmId = ringingAlarmId
             if (alarmId == -1) return
 
             // Check if this alarm has power-off prevention enabled
@@ -155,16 +209,6 @@ class PowerMenuPreventionService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "Service interrupted (accessibility disabled?)")
-    }
-
-    private fun getAlarmId(): Int {
-        return try {
-            val dps = createDeviceProtectedStorageContext() ?: this
-            val prefs = dps.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            prefs.getInt(CURRENT_ALARM_ID_KEY, -1)
-        } catch (e: Exception) {
-            -1
-        }
     }
 
     private fun isPreventPowerOffEnabled(alarmId: Int): Boolean {

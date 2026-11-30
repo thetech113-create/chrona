@@ -1,6 +1,7 @@
 package com.vaishnava.alarm
 
 import com.vaishnava.alarm.data.Alarm
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,5 +40,12 @@ class PowerMenuPreventionTest {
     fun staysOnBetweenTheAlarmBroadcastAndItsServiceRinging() {
         assertFalse(PowerMenuPreventionService.mayTurnOff(ringingAlarmId = -1, alarmStartingUntilMs = 10_000L, nowMs = 9_999L))
         assertTrue(PowerMenuPreventionService.mayTurnOff(ringingAlarmId = -1, alarmStartingUntilMs = 10_000L, nowMs = 10_000L))
+    }
+
+    @Test
+    fun settingsOfAlarmsThatAreGoneAreStale() {
+        val keys = setOf("alarm_1", "alarm_2", "other")
+        assertEquals(listOf("alarm_1"), PowerMenuPreventionService.staleSettings(keys, setOf(2)))
+        assertTrue(PowerMenuPreventionService.staleSettings(keys, setOf(1, 2)).isEmpty())
     }
 }

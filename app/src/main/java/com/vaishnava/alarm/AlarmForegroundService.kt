@@ -785,6 +785,7 @@ class AlarmForegroundService : Service() {
     }
 
     private fun stopAlarm() {
+        PowerMenuPreventionService.onAlarmStopped()
         try {
             stopRelaunchWatchdog()
             logWakeCheckServiceForensic("stop_alarm_start", currentAlarmId)
@@ -1237,6 +1238,7 @@ class AlarmForegroundService : Service() {
                 putInt("current_alarm_id", currentAlarmId)
             }
         } catch (_: Exception) { }
+        PowerMenuPreventionService.onAlarmRinging(currentAlarmId)
         
         // DPS INVARIANT: Write sequencer alarm ID to DPS before any multimission logic
         // This ensures current_service_alarm_id persists across entire mission sequence

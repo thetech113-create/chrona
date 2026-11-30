@@ -4560,7 +4560,7 @@ class AlarmActivity : ComponentActivity() {
 
             // Update alarm state
             if (alarm != null) {
-                val isOneShot = alarm.days.isNullOrEmpty() && !alarm.repeatDaily
+                val isOneShot = alarm.isOneShot()
                 if (isOneShot) {
                     // For one-shot alarms with wake-up check enabled, keep the alarm
                     // logically pending until the user explicitly acknowledges via

@@ -208,7 +208,7 @@ object RemoteLogUploader {
         runCatching { (context.getSystemService(Context.USER_SERVICE) as UserManager).isUserUnlocked }.getOrDefault(false)
 }
 
-private val passwordValue = Regex("""(?i)(\b\w*pass(?:word)?\w*\b[^=:\n]{0,30}?[=:]\s*)('[^']*'|"[^"]*"|[^\s,;)\]}]+)""")
+private val passwordValue = Regex("""(?i)(\b\w*pass(?:word)?\w*\b[^=:,\n]{0,30}?[=:]\s*)('[^']*'|"[^"]*"|[^\s,;)\]}]+)""")
 private val typedValue = Regex("""(?i)(\b(?:input|keystroke)\s*[=:]\s*)('[^']*'|"[^"]*"|[^\s,;)\]}]+)""")
 private val shortsValue = Regex("""(?i)(from Shorts:\s*)([^)\s]+)""")
 private val keptValues = setOf("true", "false", "null")

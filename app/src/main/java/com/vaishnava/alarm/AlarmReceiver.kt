@@ -704,6 +704,15 @@ class AlarmReceiver : BroadcastReceiver() {
                 return
             }
             
+            // Any app can send this broadcast under another package name: never remove a guarded alarm for it.
+            val preventsPowerOff = runCatching {
+                PowerMenuPreventionService.isNeeded(context, listOf(alarm))
+            }.getOrDefault(true)
+            if (alarm.isProtected || alarm.requiresFaceAuth || preventsPowerOff) {
+                sendErrorResponse(context, requestId, requesterPackage, "PROTECTED_ALARM", "Protected alarms can only be removed in Chrona")
+                return
+            }
+
             // CRITICAL: Cancel from AlarmManager FIRST
             val scheduler = AndroidAlarmScheduler(context)
             scheduler.cancel(alarm)

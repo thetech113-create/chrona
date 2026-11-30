@@ -671,6 +671,13 @@ class MainActivity : BaseActivity() {
             }.getOrDefault(false)
         }
 
+        fun savedMessage(context: Context, alarm: Alarm): String =
+            if (PowerMenuPreventionService.isNeeded(context, listOf(alarm)) && !isAccessibilityServiceEnabled(context)) {
+                "Saved. Prevent Power Off is paused: turn accessibility on"
+            } else {
+                "Saved. Final"
+            }
+
         fun openAccessibilitySettingsForChrona(context: Context) {
             val componentString = ComponentName(context, PowerMenuPreventionService::class.java).flattenToString()
             val highlightIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
@@ -776,7 +783,7 @@ class MainActivity : BaseActivity() {
         // No alarm uses Prevent Power Off: keep accessibility off, UPI apps block payments over it.
         // Fresh start only: after a recreate an unsaved alarm may be the one that needs it.
         if (savedInstanceState == null) {
-            PowerMenuPreventionService.turnOffIfUnused(this)
+            PowerMenuPreventionService.onAlarmsSaved(this, alarmStorage.getAlarms())
         }
 
         // ENTERPRISE SOLUTION: Export ringtones to MediaStore for cross-app access
@@ -1049,8 +1056,10 @@ class MainActivity : BaseActivity() {
                         alarmStorage = alarmStorage,
                         alarmScheduler = alarmScheduler,
                         scheduleAlarmCallback = scheduleAlarmCallbackLabel@ { hour, minute, ringtoneUri, days, missionType, missionPassword, wakeCheckEnabled, wakeCheckMinutes, enableGradualVolume, enableAudioBoost, isProtected, requiresFaceAuth, preventPowerOff, targetAlarmDates, enableSnooze, snoozeMinutes ->
+                            if (preventPowerOff) PowerMenuPreventionService.holdForSetup(this)
                             // Check all permissions before creating any alarm
                             if (!hasAllRequiredPermissions(this)) {
+                                PowerMenuPreventionService.endSetup(this)
                                 Log.w("AlarmApp", "❌ Cannot create alarm - missing required permissions")
                                 Toast.makeText(this, "Enable all permissions to create alarms", Toast.LENGTH_LONG).show()
                                 com.vaishnava.alarm.data.Alarm(
@@ -1125,6 +1134,7 @@ class MainActivity : BaseActivity() {
                                         alarmStorage.addAlarm(enrolledAlarm)
                                         // Save power-off prevention preference
                                         getSharedPreferences("prevent_power_off_prefs", MODE_PRIVATE).edit().putBoolean("alarm_$alarmId", preventPowerOff).apply()
+                                        PowerMenuPreventionService.endSetup(this@MainActivity)
                                         SttMissionSupport.commitPendingTargetPhrase(this@MainActivity, alarmId)
                                         FaceMissionSupport.commitPendingEmbedding(this@MainActivity, alarmId)
                                         alarmRefreshTrigger.value++
@@ -1167,6 +1177,7 @@ class MainActivity : BaseActivity() {
                                         performWithFaceAuth(MatchAction.CREATE_OR_EDIT, alarmId, null) { embedding ->
                                             if (embedding == null) {
                                                 Log.w("FaceAuthFlow", "❌ Face enrollment failed or canceled - alarm not created")
+                                                PowerMenuPreventionService.endSetup(this@MainActivity)
                                                 Toast.makeText(this@MainActivity, "Face enrollment required to create this alarm", Toast.LENGTH_LONG).show()
                                                 return@performWithFaceAuth
                                             }
@@ -1177,6 +1188,7 @@ class MainActivity : BaseActivity() {
                                     alarmStorage.addAlarm(enrolledAlarm)
                                     // Save power-off prevention preference
                                     getSharedPreferences("prevent_power_off_prefs", MODE_PRIVATE).edit().putBoolean("alarm_$alarmId", preventPowerOff).apply()
+                                    PowerMenuPreventionService.endSetup(this@MainActivity)
                                     SttMissionSupport.commitPendingTargetPhrase(this@MainActivity, alarmId)
                                     FaceMissionSupport.commitPendingEmbedding(this@MainActivity, alarmId)
                                     alarmRefreshTrigger.value++
@@ -2326,6 +2338,11 @@ fun AlarmScreenContent(
                     }
                 }
 
+                LaunchedEffect(alarmRefreshTrigger.value, alarms.size) {
+                    // disableSelf() reaches the system setting a moment later
+                    delay(500)
+                    accessibilityOn.value = MainActivity.isAccessibilityServiceEnabled(context)
+                }
                 if (accessibilityOn.value || PowerMenuPreventionService.isNeeded(context, alarms)) {
                     Spacer(Modifier.height(8.dp))
                     Card(
@@ -2487,7 +2504,7 @@ fun AlarmScreenContent(
                                             alarms[index] = updatedAlarm
                                         }
 
-                                        Toast.makeText(context, "Saved. Final", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, MainActivity.savedMessage(context, updatedAlarm), Toast.LENGTH_LONG).show()
                                     }
                                 }
                                 if (alarmToToggle.requiresFaceAuth) {
@@ -2503,7 +2520,7 @@ fun AlarmScreenContent(
                                     toggleAction()
                                 }
                             },
-                            onTimeEdit = onTimeEditLabel@ { alarmToEdit, newHour, newMinute, newRingtoneUri, newDays, newMissionType, newMissionPassword, newIsProtected, newWakeCheckEnabled, newWakeCheckMinutes, newEnableGradualVolume, newEnableAudioBoost, newRequiresFaceAuth, newEnableSnooze, newSnoozeMinutes ->
+                            onTimeEdit = onTimeEditLabel@ { alarmToEdit, newHour, newMinute, newRingtoneUri, newDays, newMissionType, newMissionPassword, newIsProtected, newWakeCheckEnabled, newWakeCheckMinutes, newEnableGradualVolume, newEnableAudioBoost, newRequiresFaceAuth, newEnableSnooze, newSnoozeMinutes, newPreventPowerOff ->
                                 val editAction = {
                                     // CRITICAL FIX: Never store "none" - convert to empty string or infer from missionPassword
                                     val actualMissionType = if (SequencerMissionCodec.isSequencerConfig(newMissionPassword)) {
@@ -2555,7 +2572,10 @@ fun AlarmScreenContent(
                                     // Save the ringtone as last used when alarm is updated
                                     RingtonePreferences.saveLastRingtone(context, newRingtoneUri)
 
+                                    // After the face check, so a cancelled check changes nothing
+                                    context.getSharedPreferences("prevent_power_off_prefs", Context.MODE_PRIVATE).edit().putBoolean("alarm_${alarmToEdit.id}", newPreventPowerOff).apply()
                                     alarmStorage.updateAlarm(updatedAlarm)
+                                    PowerMenuPreventionService.endSetup(context)
                                     SttMissionSupport.commitPendingTargetPhrase(context, alarmToEdit.id)
                                     FaceMissionSupport.commitPendingEmbedding(context, alarmToEdit.id)
                                     alarmRefreshTrigger.value++
@@ -2567,11 +2587,12 @@ fun AlarmScreenContent(
                                         alarms[index] = updatedAlarm
                                     }
 
-                                    Toast.makeText(context, "Saved. Final", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, MainActivity.savedMessage(context, updatedAlarm), Toast.LENGTH_LONG).show()
                                 }
-                                if (newRequiresFaceAuth) {
+                                if (alarmToEdit.requiresFaceAuth || newRequiresFaceAuth) {
                                     performWithFaceAuth(MatchAction.CREATE_OR_EDIT, alarmToEdit.id, alarmToEdit) { embedding ->
                                         if (embedding == null) {
+                                            PowerMenuPreventionService.endSetup(context)
                                             Log.w("FaceAuthFlow", "❌ Face enrollment failed or canceled - alarm not updated")
                                             Toast.makeText(context, "Face enrollment required to save this alarm", Toast.LENGTH_LONG).show()
                                             return@performWithFaceAuth
@@ -2667,7 +2688,10 @@ fun AlarmScreenContent(
             requiresFaceAuthState = remember { mutableStateOf(false) },
             preventPowerOffState = preventPowerOffState,
             alarms = alarms,
-            onDismissRequest = { showAddDialog.value = false },
+            onDismissRequest = {
+                showAddDialog.value = false
+                PowerMenuPreventionService.endSetup(context)
+            },
             onConfirm = { hour, minute, ringtoneUri, days, missionType, missionPassword, wakeCheckEnabled, wakeCheckMinutes, enableGradualVolume, enableAudioBoost, isProtected, requiresFaceAuth, preventPowerOff, targetAlarmTime, enableSnooze, snoozeMinutes ->
                 scheduleAlarmCallback(
                     hour,
@@ -2906,7 +2930,7 @@ fun AlarmItem(
     alarm: Alarm,
     onRemove: (Alarm) -> Unit,
     onToggleEnable: (Alarm, Boolean) -> Unit,
-    onTimeEdit: (Alarm, Int, Int, Uri?, Set<Int>?, String?, String?, Boolean, Boolean, Int, Boolean, Boolean, Boolean, Boolean, Int) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onTimeEdit: (Alarm, Int, Int, Uri?, Set<Int>?, String?, String?, Boolean, Boolean, Int, Boolean, Boolean, Boolean, Boolean, Int, Boolean) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onEditShift: (() -> Unit)? = null,
     onRemoveShift: (() -> Unit)? = null
 ) {
@@ -3309,14 +3333,15 @@ fun AlarmItem(
                     requiresFaceAuthState = editRequiresFaceAuthState,
                     preventPowerOffState = remember { mutableStateOf(context.getSharedPreferences("prevent_power_off_prefs", Context.MODE_PRIVATE).getBoolean("alarm_${alarm.id}", false)) },
                     alarms = emptyList(), // Not needed for edit mode
-                    onDismissRequest = { showEditDialog = false },
+                    onDismissRequest = {
+                        showEditDialog = false
+                        PowerMenuPreventionService.endSetup(context)
+                    },
                     onConfirm = { hour, minute, ringtoneUri, days, missionType, missionPassword, wakeCheckEnabled, wakeCheckMinutes, enableGradualVolume, enableAudioBoost, isProtected, requiresFaceAuth, preventPowerOff, targetAlarmDates, enableSnooze, snoozeMinutes ->
                         showEditDialog = false
-                        // Save power-off prevention preference
-                        context.getSharedPreferences("prevent_power_off_prefs", Context.MODE_PRIVATE).edit().putBoolean("alarm_${alarm.id}", preventPowerOff).apply()
                         // CRITICAL: Never allow "none" mission type from edit dialog
                         val safeMissionType = missionType // Allow "none" mission type
-                        onTimeEdit(alarm, hour, minute, ringtoneUri, days, safeMissionType, missionPassword, isProtected, wakeCheckEnabled, wakeCheckMinutes, enableGradualVolume, enableAudioBoost, requiresFaceAuth, enableSnooze, snoozeMinutes)
+                        onTimeEdit(alarm, hour, minute, ringtoneUri, days, safeMissionType, missionPassword, isProtected, wakeCheckEnabled, wakeCheckMinutes, enableGradualVolume, enableAudioBoost, requiresFaceAuth, enableSnooze, snoozeMinutes, preventPowerOff)
                     },
                     mediaPlayerState = remember { mutableStateOf(null) },
                     showRingtonePicker = remember { mutableStateOf(false) },
@@ -5492,6 +5517,7 @@ fun AddAlarmDialog(
                             Button(onClick = {
                                 showAccessibilityPrompt.value = false
                                 awaitingAccessibilityGrant.value = true
+                                PowerMenuPreventionService.holdForSetup(powerOffContext)
                                 try {
                                     powerOffContext.startActivity(
                                         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -5499,6 +5525,7 @@ fun AddAlarmDialog(
                                     )
                                 } catch (_: Exception) {
                                     awaitingAccessibilityGrant.value = false
+                                    PowerMenuPreventionService.endSetup(powerOffContext)
                                     Toast.makeText(
                                         powerOffContext,
                                         "Could not open Accessibility settings",
@@ -5547,6 +5574,11 @@ fun AddAlarmDialog(
                                 showAccessibilityPrompt.value = true
                             } else {
                                 preventPowerOffState.value = wantOn
+                                if (wantOn) {
+                                    PowerMenuPreventionService.holdForSetup(powerOffContext)
+                                } else {
+                                    PowerMenuPreventionService.endSetup(powerOffContext)
+                                }
                             }
                         },
                         modifier = Modifier.padding(start = 8.dp),
@@ -6577,7 +6609,7 @@ fun DeviceForensicsDialog(
     val recentEvents = remember { ExtremeForensicLogger.recentEvents(100) }
     // One text for Copy and Export & Share, alarm passwords hidden.
     val report = remember {
-        maskSecrets(buildString {
+        runCatching { maskSecrets(buildString {
             append("=== DEVICE / SESSION SNAPSHOT ===\n")
             append(snapshot.toString(2))
             append("\n\n=== RECENT ACTIVITY (")
@@ -6588,7 +6620,7 @@ fun DeviceForensicsDialog(
             } else {
                 recentEvents.forEach { append(it); append('\n') }
             }
-        })
+        }) }.getOrElse { "The report could not be built: ${it.message}" }
     }
 
     fun bytesToMb(bytes: Long): String = if (bytes < 0) "unavailable" else "${bytes / (1024 * 1024)} MB"

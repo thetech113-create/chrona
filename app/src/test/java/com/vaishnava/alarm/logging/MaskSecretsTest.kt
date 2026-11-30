@@ -42,6 +42,8 @@ class MaskSecretsTest {
         val kept = "MISSION_STATE_SAVED: alarmId=5 missionId=tap tapEnabled=true hasPassword=false"
         assertEquals(kept, maskSecrets(kept))
         assertEquals("requiredPassword=null", maskSecrets("requiredPassword=null"))
+        val params = "params={mission_type=password, alarm_id=5}"
+        assertEquals(params, maskSecrets(params))
         val normal = "11-19 17:10:02.123  1234  1250 D AlarmForegroundService: Alarm 5 started, volume=12"
         assertEquals(normal, maskSecrets(normal))
     }

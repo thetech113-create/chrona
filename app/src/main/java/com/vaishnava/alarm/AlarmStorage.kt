@@ -186,6 +186,7 @@ class AlarmStorage(context: Context) {
                 val json = gson.toJson(reconciled)
                 val persisted = sharedPreferences.edit().putString(KEY_ALARMS, json).commit()
                 Log.d("AlarmStorage", "RECONCILE_DPS_COMPLETION_TO_CPS_RESULT: success=$persisted")
+                if (persisted) onNormalAlarmsSaved(reconciled)
                 try {
                     appContext.sendBroadcast(Intent("com.vaishnava.alarm.REFRESH_ALARMS"))
                 } catch (_: Exception) {}
@@ -222,6 +223,13 @@ class AlarmStorage(context: Context) {
         Log.d("AlarmStorage", "Saved ${alarms.size} alarms to storage (sync=$synchronous success=$persisted)")
 
         persistDirectBootAlarmMirror(alarms, synchronous)
+        onNormalAlarmsSaved(alarms)
+    }
+
+    /** The device-protected copy can be older than the normal list, so only the normal list counts. */
+    private fun onNormalAlarmsSaved(alarms: List<Alarm>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && storageContext.isDeviceProtectedStorage) return
+        PowerMenuPreventionService.onAlarmsSaved(appContext, alarms)
     }
 
     private fun persistDirectBootAlarmMirror(alarms: List<Alarm>, synchronous: Boolean): Boolean {
@@ -301,6 +309,7 @@ class AlarmStorage(context: Context) {
                 currentAlarms[existingIndex] = modifiedAlarm
             } else {
                 // If no alarm with the same ID exists, add the new alarm
+                PowerMenuPreventionService.forgetAlarm(appContext, finalAlarm.id)
                 Log.d("AlarmStorage", "Adding new alarm with ID: ${modifiedAlarm.id}")
                 currentAlarms.add(modifiedAlarm)
             }
@@ -330,7 +339,6 @@ class AlarmStorage(context: Context) {
             if (!finalAlarm.isEnabled) {
                 cascadeDeleteToDps(finalAlarm.id)
             }
-            PowerMenuPreventionService.turnOffIfUnused(appContext)
             triggerAutoBackup()
         }
     }
@@ -361,8 +369,6 @@ class AlarmStorage(context: Context) {
         saveAlarms(currentAlarms, synchronous = true)
         WakeCheckCycleStore.invalidate(appContext, alarmId)
         cascadeDeleteToDps(alarmId)
-        PowerMenuPreventionService.forgetAlarm(appContext, alarmId)
-        PowerMenuPreventionService.turnOffIfUnused(appContext)
         triggerAutoBackup()
 
         // Check if this was a shift alarm and trigger rotation reconciliation for the next shift
@@ -420,7 +426,6 @@ class AlarmStorage(context: Context) {
             saveAlarms(currentAlarms, synchronous = true)
             WakeCheckCycleStore.invalidate(appContext, alarmId)
             cascadeDeleteToDps(alarmId)
-            PowerMenuPreventionService.turnOffIfUnused(appContext)
             triggerAutoBackup()
             return true
         }
