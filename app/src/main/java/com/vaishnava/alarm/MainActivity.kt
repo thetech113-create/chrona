@@ -775,10 +775,8 @@ class MainActivity : BaseActivity() {
 
         // No alarm uses Prevent Power Off: keep accessibility off, UPI apps block payments over it.
         // Fresh start only: after a recreate an unsaved alarm may be the one that needs it.
-        if (savedInstanceState == null &&
-            !PowerMenuPreventionService.isNeeded(this, alarmStorage.getAlarms().map { it.id })
-        ) {
-            PowerMenuPreventionService.turnOff()
+        if (savedInstanceState == null) {
+            PowerMenuPreventionService.turnOffIfUnused(this)
         }
 
         // ENTERPRISE SOLUTION: Export ringtones to MediaStore for cross-app access
@@ -2328,7 +2326,7 @@ fun AlarmScreenContent(
                     }
                 }
 
-                if (accessibilityOn.value || PowerMenuPreventionService.isNeeded(context, alarms.map { it.id })) {
+                if (accessibilityOn.value || PowerMenuPreventionService.isNeeded(context, alarms)) {
                     Spacer(Modifier.height(8.dp))
                     Card(
                         modifier = Modifier.fillMaxWidth(0.9f),
@@ -2343,7 +2341,7 @@ fun AlarmScreenContent(
                             )
                             Text(
                                 text = if (accessibilityOn.value) {
-                                    "UPI apps such as Paytm may block payments while it is on. Turn it off before paying."
+                                    "UPI apps may block payments while it is on. Turn it off before paying. If a payment is still blocked, restart the phone."
                                 } else {
                                     "Your alarm will still ring, but the power menu is not blocked. Turn accessibility on again before your alarm."
                                 },
@@ -2353,9 +2351,11 @@ fun AlarmScreenContent(
                             )
                             TextButton(
                                 onClick = {
+                                    val shownOn = accessibilityOn.value
+                                    accessibilityOn.value = MainActivity.isAccessibilityServiceEnabled(context)
                                     if (accessibilityOn.value && PowerMenuPreventionService.turnOff()) {
                                         accessibilityOn.value = false
-                                    } else {
+                                    } else if (accessibilityOn.value || !shownOn) {
                                         MainActivity.openAccessibilitySettingsForChrona(context)
                                     }
                                 },

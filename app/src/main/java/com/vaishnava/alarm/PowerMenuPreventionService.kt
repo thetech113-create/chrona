@@ -1,8 +1,10 @@
 package com.vaishnava.alarm
 
 import android.accessibilityservice.AccessibilityService
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import com.vaishnava.alarm.data.Alarm
 
 /**
  * Aggressive power menu prevention: Auto-dismiss SystemUI overlays during active alarms.
@@ -21,22 +23,53 @@ class PowerMenuPreventionService : AccessibilityService() {
         @Volatile
         private var running: PowerMenuPreventionService? = null
 
-        /** Whether any of these alarms has Prevent Power Off switched on. */
-        fun isUsedBy(alarmIds: List<Int>, powerOffPrefs: Map<String, *>): Boolean =
-            alarmIds.any { powerOffPrefs["alarm_$it"] == true }
+        // startForegroundService() has to become a running alarm within this time.
+        private const val ALARM_START_WINDOW_MS = 10_000L
 
-        fun isNeeded(context: android.content.Context, alarmIds: List<Int>): Boolean =
-            isUsedBy(alarmIds, context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE).all)
+        @Volatile
+        private var alarmStartingUntilMs = 0L
+
+        /** An alarm was asked to start; its service has not stored current_alarm_id yet. */
+        fun onAlarmStarting() {
+            alarmStartingUntilMs = SystemClock.elapsedRealtime() + ALARM_START_WINDOW_MS
+        }
+
+        /** Whether any enabled alarm has Prevent Power Off switched on. A finished one-time alarm is disabled. */
+        fun isUsedBy(alarms: List<Alarm>, powerOffPrefs: Map<String, *>): Boolean =
+            alarms.any { it.isEnabled && powerOffPrefs["alarm_${it.id}"] == true }
+
+        fun isNeeded(context: android.content.Context, alarms: List<Alarm>): Boolean =
+            isUsedBy(alarms, context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE).all)
+
+        fun mayTurnOff(ringingAlarmId: Int, alarmStartingUntilMs: Long, nowMs: Long): Boolean =
+            ringingAlarmId == -1 && nowMs >= alarmStartingUntilMs
 
         /**
          * Switches the service off with Android's own disableSelf(). Only the user can switch it
-         * back on, from system settings. Does nothing (false) while an alarm is ringing.
+         * back on, from system settings. Does nothing (false) while an alarm is starting or ringing.
          */
         fun turnOff(): Boolean {
             val service = running ?: return false
-            if (service.getAlarmId() != -1) return false
+            if (!mayTurnOff(service.getAlarmId(), alarmStartingUntilMs, SystemClock.elapsedRealtime())) return false
             service.disableSelf()
             return true
+        }
+
+        /** Keeps the service off when no enabled alarm uses it: UPI apps block payments while it is on. */
+        fun turnOffIfUnused(context: android.content.Context) {
+            if (running == null) return
+            // Unreadable (before the first unlock) counts as needed.
+            val needed = runCatching {
+                isNeeded(context, AlarmStorage(context.applicationContext).getAlarms())
+            }.getOrDefault(true)
+            if (!needed) turnOff()
+        }
+
+        /** Alarm ids are used again: a new alarm must not take over a deleted alarm's setting. */
+        fun forgetAlarm(context: android.content.Context, alarmId: Int) {
+            runCatching {
+                context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE).edit().remove("alarm_$alarmId").apply()
+            }
         }
 
         /**

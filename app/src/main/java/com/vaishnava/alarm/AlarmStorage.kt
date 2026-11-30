@@ -330,6 +330,7 @@ class AlarmStorage(context: Context) {
             if (!finalAlarm.isEnabled) {
                 cascadeDeleteToDps(finalAlarm.id)
             }
+            PowerMenuPreventionService.turnOffIfUnused(appContext)
             triggerAutoBackup()
         }
     }
@@ -360,6 +361,8 @@ class AlarmStorage(context: Context) {
         saveAlarms(currentAlarms, synchronous = true)
         WakeCheckCycleStore.invalidate(appContext, alarmId)
         cascadeDeleteToDps(alarmId)
+        PowerMenuPreventionService.forgetAlarm(appContext, alarmId)
+        PowerMenuPreventionService.turnOffIfUnused(appContext)
         triggerAutoBackup()
 
         // Check if this was a shift alarm and trigger rotation reconciliation for the next shift
@@ -417,6 +420,7 @@ class AlarmStorage(context: Context) {
             saveAlarms(currentAlarms, synchronous = true)
             WakeCheckCycleStore.invalidate(appContext, alarmId)
             cascadeDeleteToDps(alarmId)
+            PowerMenuPreventionService.turnOffIfUnused(appContext)
             triggerAutoBackup()
             return true
         }

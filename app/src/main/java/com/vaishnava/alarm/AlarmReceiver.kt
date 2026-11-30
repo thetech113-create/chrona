@@ -346,6 +346,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         putExtra("is_wake_up_follow_up", true)
                     }
                 }
+                PowerMenuPreventionService.onAlarmStarting()
                 context.startForegroundService(svc)
             }
         } catch (e: Exception) {

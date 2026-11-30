@@ -1738,6 +1738,7 @@ class AlarmForegroundService : Service() {
         dismissReceiver = null
 
         stopAlarm()
+        PowerMenuPreventionService.turnOffIfUnused(this)
 
         // Restore audio mode and any saved volume
         try {

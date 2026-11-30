@@ -311,6 +311,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
                 }
                 
                 try {
+                    PowerMenuPreventionService.onAlarmStarting()
                     actualDpsContext.startService(svc)
                     Log.d("AlarmApp", "DirectBootRestoreReceiver: started AlarmForegroundService for ID=$ringId with ringtone=$ringtoneUri, mission=$missionType, protected=$isProtected")
                 } catch (e: Exception) {
@@ -732,6 +733,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
                             if (currentServiceAlarmId == alarm.id) {
                                 Log.d("AlarmApp", "AlarmForegroundService already running for missed sequencer alarm ID=${alarm.id}, skipping service start")
                             } else {
+                                PowerMenuPreventionService.onAlarmStarting()
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     context.startForegroundService(svc)
                                 } else {
@@ -763,6 +765,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
                                 if (currentServiceAlarmId == alarm.id) {
                                     Log.d("AlarmApp", "AlarmForegroundService already running for missed alarm ID=${alarm.id}, skipping service start")
                                 } else {
+                                    PowerMenuPreventionService.onAlarmStarting()
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                         context.startForegroundService(svc)
                                     } else {
@@ -773,6 +776,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
                             } catch (e: Exception) {
                                 Log.e("AlarmApp", "Failed to check current service alarm ID for missed alarm ID=${alarm.id}: ${e.message}")
                                 // Fallback: try starting service anyway
+                                PowerMenuPreventionService.onAlarmStarting()
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     context.startForegroundService(svc)
                                 } else {
@@ -965,6 +969,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
             putExtra("from_wake_check", true)
             putExtra(Constants.EXTRA_WAKE_CHECK_CYCLE_ID, cycleId)
         }
+        PowerMenuPreventionService.onAlarmStarting()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)
         } else {
@@ -988,6 +993,7 @@ class DirectBootRestoreReceiver : BroadcastReceiver() {
             putExtra(Constants.EXTRA_WAKE_CHECK_RETRIGGER, true)
             putExtra(Constants.EXTRA_WAKE_CHECK_CYCLE_ID, cycleId)
         }
+        PowerMenuPreventionService.onAlarmStarting()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)
         } else {
