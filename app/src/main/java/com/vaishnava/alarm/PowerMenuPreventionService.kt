@@ -16,6 +16,28 @@ class PowerMenuPreventionService : AccessibilityService() {
         private const val TAG = "PowerMenuPrevention"
         private const val PREFS_NAME = "direct_boot_alarm_prefs"
         private const val CURRENT_ALARM_ID_KEY = "current_alarm_id"
+        private const val POWER_OFF_PREFS_NAME = "prevent_power_off_prefs"
+
+        @Volatile
+        private var running: PowerMenuPreventionService? = null
+
+        /** Whether any of these alarms has Prevent Power Off switched on. */
+        fun isUsedBy(alarmIds: List<Int>, powerOffPrefs: Map<String, *>): Boolean =
+            alarmIds.any { powerOffPrefs["alarm_$it"] == true }
+
+        fun isNeeded(context: android.content.Context, alarmIds: List<Int>): Boolean =
+            isUsedBy(alarmIds, context.getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE).all)
+
+        /**
+         * Switches the service off with Android's own disableSelf(). Only the user can switch it
+         * back on, from system settings. Does nothing (false) while an alarm is ringing.
+         */
+        fun turnOff(): Boolean {
+            val service = running ?: return false
+            if (service.getAlarmId() != -1) return false
+            service.disableSelf()
+            return true
+        }
 
         /**
          * Whether the user has switched this service on in Accessibility settings.
@@ -45,6 +67,15 @@ class PowerMenuPreventionService : AccessibilityService() {
                 false
             }
         }
+    }
+
+    override fun onServiceConnected() {
+        running = this
+    }
+
+    override fun onDestroy() {
+        if (running === this) running = null
+        super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -109,7 +140,7 @@ class PowerMenuPreventionService : AccessibilityService() {
         return try {
             // Query the alarm from database to check preventPowerOff flag
             // This requires accessing the app's database—use AlarmDataService if available
-            val prefs = getSharedPreferences("prevent_power_off_prefs", MODE_PRIVATE)
+            val prefs = getSharedPreferences(POWER_OFF_PREFS_NAME, MODE_PRIVATE)
             prefs.getBoolean("alarm_$alarmId", false)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to check prevent setting: ${e.message}")

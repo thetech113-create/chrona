@@ -28,6 +28,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.vaishnava.alarm.logging.RemoteLogUploader
+import com.vaishnava.alarm.logging.maskSecrets
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -580,10 +581,7 @@ class MainActivity : BaseActivity() {
                 missing.add("Device Admin")
             }
 
-            // 10. Accessibility Service (Power Menu Prevention)
-            if (!isAccessibilityServiceEnabled(context)) {
-                missing.add("Accessibility Service")
-            }
+            // Accessibility is not required: only Prevent Power Off uses it, and its switch asks for it.
 
             return missing
         }
@@ -774,6 +772,14 @@ class MainActivity : BaseActivity() {
 
         alarmStorage = AlarmStorage(this)
         alarmScheduler = AndroidAlarmScheduler(this)
+
+        // No alarm uses Prevent Power Off: keep accessibility off, UPI apps block payments over it.
+        // Fresh start only: after a recreate an unsaved alarm may be the one that needs it.
+        if (savedInstanceState == null &&
+            !PowerMenuPreventionService.isNeeded(this, alarmStorage.getAlarms().map { it.id })
+        ) {
+            PowerMenuPreventionService.turnOff()
+        }
 
         // ENTERPRISE SOLUTION: Export ringtones to MediaStore for cross-app access
         this.exportRingtonesToMediaStore()
@@ -2002,9 +2008,11 @@ fun AlarmScreenContent(
     val shiftRotationCoordinator = remember { ShiftRotationCoordinator(context, shiftRotationStore) }
     val showPermissionsButton = remember { mutableStateOf(true) }
     val showPowerSaveWarning = remember { mutableStateOf(false) }
+    val accessibilityOn = remember { mutableStateOf(MainActivity.isAccessibilityServiceEnabled(context)) }
     val isShiftRotationEnabled = remember { mutableStateOf(false) }
 
     fun recomputePermissionsVisibility() {
+        accessibilityOn.value = MainActivity.isAccessibilityServiceEnabled(context)
         try {
             showPowerSaveWarning.value = try {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
@@ -2315,6 +2323,48 @@ fun AlarmScreenContent(
                                 modifier = Modifier.align(Alignment.End)
                             ) {
                                 Text("Open Battery Settings", color = Color(0xFFFFB74D))
+                            }
+                        }
+                    }
+                }
+
+                if (accessibilityOn.value || PowerMenuPreventionService.isNeeded(context, alarms.map { it.id })) {
+                    Spacer(Modifier.height(8.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(0.9f),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF332200))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = if (accessibilityOn.value) "Accessibility is ON" else "⚠️ Prevent Power Off is paused",
+                                color = Color(0xFFFFB74D),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = if (accessibilityOn.value) {
+                                    "UPI apps such as Paytm may block payments while it is on. Turn it off before paying."
+                                } else {
+                                    "Your alarm will still ring, but the power menu is not blocked. Turn accessibility on again before your alarm."
+                                },
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            TextButton(
+                                onClick = {
+                                    if (accessibilityOn.value && PowerMenuPreventionService.turnOff()) {
+                                        accessibilityOn.value = false
+                                    } else {
+                                        MainActivity.openAccessibilitySettingsForChrona(context)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(
+                                    if (accessibilityOn.value) "Turn off" else "Turn on",
+                                    color = Color(0xFFFFB74D)
+                                )
                             }
                         }
                     }
@@ -6327,7 +6377,7 @@ fun AutoSingleLineTitle(
                             }
                         }
                         Text(
-                            text = "Prevents turning off the phone while an alarm is ringing. On OPPO A6 Pro 5G, if greyed out ('Restricted setting'), tap 'App Info' below -> ⋮ (top right) -> 'Allow restricted settings'.",
+                            text = "Optional: only for alarms with Prevent Power Off. UPI apps may block payments while it is on. On OPPO A6 Pro 5G, if greyed out ('Restricted setting'), tap 'App Info' below -> ⋮ (top right) -> 'Allow restricted settings'.",
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -6379,7 +6429,6 @@ fun AutoSingleLineTitle(
                     if (!writeSettingsEnabled.value) add("Modify System Settings")
                     if (!overlayEnabled.value) add("Display Over Other Apps")
                     if (!deviceAdminEnabled.value) add("Device Admin")
-                    if (!accessibilityEnabled.value) add("Accessibility")
                 }
                 val allGranted = missingList.isEmpty()
 
@@ -6526,6 +6575,21 @@ fun DeviceForensicsDialog(
     val power = remember { snapshot.optJSONObject("forensic_session")?.optJSONObject("power") }
     val connectivity = remember { snapshot.optJSONObject("forensic_session")?.optJSONObject("connectivity") }
     val recentEvents = remember { ExtremeForensicLogger.recentEvents(100) }
+    // One text for Copy and Export & Share, alarm passwords hidden.
+    val report = remember {
+        maskSecrets(buildString {
+            append("=== DEVICE / SESSION SNAPSHOT ===\n")
+            append(snapshot.toString(2))
+            append("\n\n=== RECENT ACTIVITY (")
+            append(recentEvents.size)
+            append(" events) ===\n")
+            if (recentEvents.isEmpty()) {
+                append("No events captured yet this session.\n")
+            } else {
+                recentEvents.forEach { append(it); append('\n') }
+            }
+        })
+    }
 
     fun bytesToMb(bytes: Long): String = if (bytes < 0) "unavailable" else "${bytes / (1024 * 1024)} MB"
 
@@ -6783,37 +6847,42 @@ fun DeviceForensicsDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                try {
-                    val dir = File(context.getExternalFilesDir(null), "forensics")
-                    if (!dir.exists()) dir.mkdirs()
-                    val file = File(dir, "device_forensic_report_${System.currentTimeMillis()}.txt")
-                    val report = buildString {
-                        append("=== DEVICE / SESSION SNAPSHOT ===\n")
-                        append(snapshot.toString(2))
-                        append("\n\n=== RECENT ACTIVITY (")
-                        append(recentEvents.size)
-                        append(" events) ===\n")
-                        if (recentEvents.isEmpty()) {
-                            append("No events captured yet this session.\n")
-                        } else {
-                            recentEvents.forEach { append(it); append('\n') }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Copy, then paste into the chat you choose: sharing to an AI app opens a new chat.
+                OutlinedButton(onClick = {
+                    try {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Chrona report", report))
+                        // Android 13+ shows its own "Copied" message.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(context, "Copied. Paste it into any chat.", Toast.LENGTH_SHORT).show()
                         }
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Copy failed: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
-                    file.writeText(report)
-
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share forensic report"))
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Copy")
                 }
-            }) {
-                Text("Export & Share")
+                Button(onClick = {
+                    try {
+                        val dir = File(context.getExternalFilesDir(null), "forensics")
+                        if (!dir.exists()) dir.mkdirs()
+                        val file = File(dir, "device_forensic_report_${System.currentTimeMillis()}.txt")
+                        file.writeText(report)
+
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share forensic report"))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("Export & Share")
+                }
             }
         },
         dismissButton = {
