@@ -605,7 +605,7 @@ class AlarmForegroundService : Service() {
             }
 
             try {
-                createFullScreenIntent().send()
+                sendAlarmActivityIntent()
                 Log.d(TAG, "Successfully triggered fullScreenIntent.send()")
             } catch (e: Exception) {
                 Log.w(TAG, "Full screen intent send failed, attempting direct start: ${e.message}")
@@ -672,9 +672,14 @@ class AlarmForegroundService : Service() {
 
         vibrator = getSystemService(Vibrator::class.java)
 
-        // Foreground immediately
-        val initial: Notification = buildNotification()
-        startForeground(1, initial)
+        // Keep the first full-screen alert for the real alarm ID from onStartCommand.
+        createNotificationChannel()
+        val initial = NotificationCompat.Builder(this, "alarm_channel_v2")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Preparing alarm")
+            .setSilent(true)
+            .build()
+        startForeground(3, initial)
 
         // Register duck receiver
         try {
@@ -1372,7 +1377,9 @@ class AlarmForegroundService : Service() {
         // Periodic silent repost: keeps the notification (and its full-screen tap PendingIntent)
         // pointing at the CURRENT mission so tapping it resumes instead of restarting. It does NOT
         // re-alert because buildNotification() sets setOnlyAlertOnce(true) — so no vibrate/sound pulse.
-        bgHandler.post(notificationReposter)
+        // Post the real notification before waking the display so Android can launch it locked.
+        bgHandler.removeCallbacks(notificationReposter)
+        notificationReposter.run()
         // notificationChecker disabled: it blocks on alarmStorage.getAlarms() file I/O every 2 seconds,
         // causing main-thread freezes during password entry. Showing next-alarm notifications is not
         // critical during mission playback.
@@ -2486,6 +2493,7 @@ class AlarmForegroundService : Service() {
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setFullScreenIntent(fullScreen, true)
+            .setContentIntent(fullScreen)
             .setDeleteIntent(deletePendingIntent) // Handle notification dismiss
 
         if (inWakeCheckGate) {
@@ -2505,6 +2513,19 @@ class AlarmForegroundService : Service() {
 
     // CRITICAL FIX: Cache snapshot to avoid blocking main thread
     @Volatile private var cachedSnapshot: com.vaishnava.alarm.sequencer.DpsMissionMirror.Snapshot? = null
+
+    private fun sendAlarmActivityIntent() {
+        val pending = createFullScreenIntent()
+        if (Build.VERSION.SDK_INT >= 34) {
+            val options = android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            pending.send(this, 0, null, null, null, null, options.toBundle())
+        } else {
+            pending.send()
+        }
+    }
 
     private fun createFullScreenIntent(): PendingIntent {
         var localMissionType: String? = currentMissionType
@@ -2923,7 +2944,7 @@ class AlarmForegroundService : Service() {
                     // bring it back via the full-screen intent (the real OEM-survival path).
                     Log.d(TAG, "OPPO_COLOROS_RELAUNCH_GUARD: AlarmActivity is not in foreground! Re-launching UI via PendingIntent...")
                     try {
-                        createFullScreenIntent().send()
+                        sendAlarmActivityIntent()
                     } catch (_: Exception) {
                         launchAlarmActivity()
                     }

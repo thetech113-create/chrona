@@ -1776,12 +1776,8 @@ class AlarmActivity : ComponentActivity() {
         var passwordInput by remember { mutableStateOf("") }
         var showPasswordError by remember { mutableStateOf(false) }
         var showPasswordVisible by remember { mutableStateOf(false) }
-        // Keyed on isWakeCheck (matching gateActive and the other wake-check-local state
-        // below) so a wake-check follow-up starts fresh. Unkeyed, this survives the entire
-        // composition - including every onNewIntent - so it stayed true forever after the
-        // first ring's Dismiss button set it, making the early-return below permanently
-        // render a blank Box for any later wake-check follow-up on the same Activity instance.
-        var isDismissed by remember(isWakeCheck) { mutableStateOf(false) }
+        // A new alarm or wake-check must not inherit the previous screen's dismissal.
+        var isDismissed by remember(alarmId, isWakeCheck) { mutableStateOf(false) }
         var tapCount by remember(alarmId) { mutableStateOf(if (isPreview) 0 else getSavedTapCount(alarmId)) }
         var tapSeconds by remember { mutableStateOf(105) }
         var mathMissionSpec by remember { mutableStateOf<com.vaishnava.alarm.sequencer.MissionSpec?>(null) }
@@ -1960,7 +1956,10 @@ class AlarmActivity : ComponentActivity() {
         }
 
         if (this@AlarmActivity.activityDismissed || isDismissed) {
-            Box(modifier = Modifier.fillMaxSize()) {}
+            Log.d(TAG, "AlarmUI dismissed alarmId=$alarmId finishing=$isFinishing")
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Closing alarm…", color = Color.White)
+            }
             return
         }
 
@@ -3819,11 +3818,7 @@ class AlarmActivity : ComponentActivity() {
 
                     // Dismiss button
                     Button(
-                        onClick = {
-                            isDismissed = true
-                            // For all normal alarms, just dismiss directly without mission completion logic
-                            dismissAlarm(alarmId)
-                        },
+                        onClick = { dismissAlarm(alarmId) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -4352,6 +4347,7 @@ class AlarmActivity : ComponentActivity() {
     }
 
     private fun dismissAlarm(alarmId: Int, bypassProtectedMissionGuard: Boolean = false) {
+        var stopRequested = false
         try {
             // Check if this is a protected alarm
             var alarm: com.vaishnava.alarm.data.Alarm? = null
@@ -4462,6 +4458,7 @@ class AlarmActivity : ComponentActivity() {
                 Log.d(TAG, "Skipping AlarmForegroundService stop for sequencer alarm - MissionSequencer will handle it")
             }
 
+            stopRequested = true
             // Handle the alarm state - use existing alarm variable from above
             // If wake-check is enabled and user did NOT press "I'm awake", schedule (first or next) follow-up from now.
             runCatching {
@@ -4625,7 +4622,10 @@ class AlarmActivity : ComponentActivity() {
             }
             startActivity(homeIntent)
         } catch (e: Exception) {
-            // PATCHED_BY_AUTOFIXER: Removed UnifiedLogger call
+            Log.e(TAG, "Dismiss failed for alarmId=$alarmId stopRequested=$stopRequested", e)
+            if (!stopRequested) activityDismissed = false
+        } finally {
+            if (stopRequested) finish()
         }
     }
 
