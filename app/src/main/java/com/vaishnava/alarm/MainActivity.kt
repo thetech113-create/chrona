@@ -26,9 +26,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.vaishnava.alarm.logging.RemoteLogUploader
-import com.vaishnava.alarm.logging.maskSecrets
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -77,12 +74,12 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -136,6 +133,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -155,6 +153,8 @@ import com.vaishnava.alarm.data.Alarm
 import com.vaishnava.alarm.faceauth.FaceAuthDialog
 import com.vaishnava.alarm.faceauth.FaceEnrollmentDialog
 import com.vaishnava.alarm.faceauth.MatchAction
+import com.vaishnava.alarm.logging.RemoteLogUploader
+import com.vaishnava.alarm.logging.maskSecrets
 import com.vaishnava.alarm.sequencer.FaceMissionSupport
 import com.vaishnava.alarm.sequencer.MathDifficulty
 import com.vaishnava.alarm.sequencer.MathMissionConfig
@@ -5795,6 +5795,7 @@ fun PermissionsCenterDialog(
     val oemLockScreenEnabled = remember { mutableStateOf(false) }
     val oemAutoStartEnabled = remember { mutableStateOf(false) }
     var pendingConfirmKey by remember { mutableStateOf<String?>(null) }
+    var showOppoGuideDialog by remember { mutableStateOf(false) }
 
     val manufacturer = Build.MANUFACTURER.lowercase()
     val isXiaomi = manufacturer.contains("xiaomi") || manufacturer.contains("poco") || manufacturer.contains("redmi")
@@ -6081,11 +6082,10 @@ fun AutoSingleLineTitle(
                         OutlinedButton(
                             onClick = {
                                 if (context is Activity) {
-                                    androidx.core.app.ActivityCompat.requestPermissions(context, arrayOf(Manifest.permission.CAMERA), 1001)
+                                    androidx.core.app.ActivityCompat.requestPermissions(context as Activity, arrayOf(Manifest.permission.CAMERA), 1001)
                                 }
-                            },
-                            enabled = !cameraEnabled.value
-                        ) { Text(if (cameraEnabled.value) "Enabled" else "Allow Camera") }
+                            }
+                        ) { Text("Allow Camera") }
                     }
                 }
 
@@ -6111,11 +6111,10 @@ fun AutoSingleLineTitle(
                         OutlinedButton(
                             onClick = {
                                 if (context is Activity) {
-                                    androidx.core.app.ActivityCompat.requestPermissions(context, arrayOf(Manifest.permission.RECORD_AUDIO), 1002)
+                                    androidx.core.app.ActivityCompat.requestPermissions(context as Activity, arrayOf(Manifest.permission.RECORD_AUDIO), 1002)
                                 }
-                            },
-                            enabled = !microphoneEnabled.value
-                        ) { Text(if (microphoneEnabled.value) "Enabled" else "Allow Microphone") }
+                            }
+                        ) { Text("Allow Microphone") }
                     }
                 }
 
@@ -6146,11 +6145,10 @@ fun AutoSingleLineTitle(
                                     } else {
                                         Manifest.permission.READ_EXTERNAL_STORAGE
                                     }
-                                    androidx.core.app.ActivityCompat.requestPermissions(context, arrayOf(perm), 1003)
+                                    androidx.core.app.ActivityCompat.requestPermissions(context as Activity, arrayOf(perm), 1003)
                                 }
-                            },
-                            enabled = !musicAudioEnabled.value
-                        ) { Text(if (musicAudioEnabled.value) "Enabled" else "Allow Music & Audio") }
+                            }
+                        ) { Text("Allow Music & Audio") }
                     }
                 }
 
