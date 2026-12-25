@@ -10,12 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.vaishnava.alarm.data.Alarm
-import com.vaishnava.alarm.Constants
-import java.util.concurrent.Executors
-import com.vaishnava.alarm.MainActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -348,6 +346,47 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
                 PowerMenuPreventionService.onAlarmStarting()
                 context.startForegroundService(svc)
+
+                // DIRECT LOCK SCREEN ACTIVITY LAUNCH:
+                try {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    val wl = pm?.newWakeLock(
+                        android.os.PowerManager.FULL_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or android.os.PowerManager.ON_AFTER_RELEASE,
+                        "AlarmApp:LockScreenWakeUp"
+                    )
+                    wl?.acquire(15000L)
+                } catch (_: Exception) {}
+
+                try {
+                    val ringingIntent = Intent(context, AlarmActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        )
+                        putExtra(ALARM_ID, alarm.id)
+                        putExtra("extra_ringtone_uri", alarm.ringtoneUri?.toString())
+                        putExtra("extra_repeat_days", alarm.days?.toIntArray())
+                        putExtra("hour", alarm.hour)
+                        putExtra("minute", alarm.minute)
+                        putExtra("repeatDaily", alarm.repeatDaily)
+                        putExtra("wakeCheckEnabled", alarm.wakeCheckEnabled)
+                        putExtra("wakeCheckMinutes", alarm.wakeCheckMinutes)
+                        putExtra("mission_type", alarm.missionType)
+                        putExtra("mission_password", alarm.missionPassword)
+                        putExtra("is_protected", alarm.isProtected)
+                        putExtra("enable_snooze", alarm.enableSnooze)
+                        if (wakeCheckFollowUp) {
+                            putExtra("from_wake_check", true)
+                        }
+                    }
+                    context.startActivity(ringingIntent)
+                    Log.d(TAG, "Directly launched AlarmActivity over lock screen for alarmId=${alarm.id}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct launch of AlarmActivity from receiver failed: ${e.message}")
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start AlarmForegroundService: ${e.message}", e)

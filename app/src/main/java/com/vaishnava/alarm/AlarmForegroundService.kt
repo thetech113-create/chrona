@@ -28,19 +28,18 @@ import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
-import com.vaishnava.alarm.data.isOneShot
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import com.vaishnava.alarm.data.Alarm
 import com.vaishnava.alarm.data.WakeCheckStore
+import com.vaishnava.alarm.data.isOneShot
 import com.vaishnava.alarm.sequencer.DpsMissionMirror
+import com.vaishnava.alarm.sequencer.FaceMissionSupport
 import com.vaishnava.alarm.sequencer.MissionSequencer
 import com.vaishnava.alarm.sequencer.SequencerMissionCodec
 import com.vaishnava.alarm.sequencer.SttMissionSupport
-import com.vaishnava.alarm.sequencer.FaceMissionSupport
-import com.vaishnava.alarm.VolumeBooster
 import kotlinx.coroutines.Runnable
 import java.io.File
 import java.io.FileWriter
@@ -605,8 +604,10 @@ class AlarmForegroundService : Service() {
             }
 
             try {
+                startForeground(3, buildNotification())
                 sendAlarmActivityIntent()
-                Log.d(TAG, "Successfully triggered fullScreenIntent.send()")
+                startActivity(fullScreenIntent)
+                Log.d(TAG, "Successfully triggered fullScreenIntent.send() and startActivity()")
             } catch (e: Exception) {
                 Log.w(TAG, "Full screen intent send failed, attempting direct start: ${e.message}")
                 try {
@@ -674,11 +675,7 @@ class AlarmForegroundService : Service() {
 
         // Keep the first full-screen alert for the real alarm ID from onStartCommand.
         createNotificationChannel()
-        val initial = NotificationCompat.Builder(this, "alarm_channel_v2")
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Preparing alarm")
-            .setSilent(true)
-            .build()
+        val initial = buildNotification()
         startForeground(3, initial)
 
         // Register duck receiver
