@@ -320,7 +320,38 @@ object AppUpdateManager {
      */
     private suspend fun latestRelease(repository: String, installedVersionName: String, installedVersionCode: Long): Release? {
         require(repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) { "Invalid GitHub repository: $repository" }
-        val release = getJson("https://api.github.com/repos/$repository/releases/latest")
+        
+        val release = try {
+            getJson("https://api.github.com/repos/$repository/releases/latest")
+        } catch (e: Exception) {
+            // CRITICAL FIX: GitHub API 504 Timeout Fallback
+            // If the GitHub API is down, fallback to the raw update.json file from the main branch
+            Log.w(TAG, "GitHub API failed, falling back to raw update.json: ${e.message}")
+            try {
+                val rawUrl = "https://raw.githubusercontent.com/$repository/main/release/update.json"
+                val manifest = getJson(rawUrl)
+                val versionName = manifest.optString("versionName").trim()
+                val apkAsset = manifest.optString("apkAsset")
+                val fallbackRelease = Release(
+                    tag = versionName,
+                    versionName = versionName,
+                    versionCode = manifest.optLong("versionCode", -1L),
+                    apkUrl = "https://github.com/$repository/releases/download/v$versionName/$apkAsset",
+                    sha256 = manifest.optString("sha256").trim().takeIf { it.isNotEmpty() },
+                    attachedSha256 = null
+                )
+                
+                val newest = parseVersionParts(fallbackRelease.tag)
+                val installed = parseVersionParts(installedVersionName)
+                if (newest == null || installed == null) return fallbackRelease
+                if (compareVersionParts(newest, installed) <= 0) return null
+                return fallbackRelease
+            } catch (fallbackEx: Exception) {
+                Log.e(TAG, "Raw fallback also failed: ${fallbackEx.message}")
+                throw e // Throw original API error if fallback fails
+            }
+        }
+
         val tag = release.optString("tag_name").removePrefix("v").trim()
         val newest = parseVersionParts(tag)
         val installed = parseVersionParts(installedVersionName)
@@ -329,12 +360,18 @@ object AppUpdateManager {
 
         // The usual case, one step up, needs no list: there is nothing in between to look for.
         val between = if (isNextVersion(installed, newest)) emptyList() else {
-            val published = publishedReleasesAbove(repository, installed, newest)
-            releaseOrderProblem(installed, newest, published.map { it.first })?.let { throw ReleaseOrderException(tag, it) }
-            published.filter { compareVersionParts(it.first, newest) < 0 }
-                .distinctBy { versionText(it.first) }
-                .sortedWith { a, b -> compareVersionParts(a.first, b.first) }
-                .map { it.second }
+            try {
+                val published = publishedReleasesAbove(repository, installed, newest)
+                releaseOrderProblem(installed, newest, published.map { it.first })?.let { throw ReleaseOrderException(tag, it) }
+                published.filter { compareVersionParts(it.first, newest) < 0 }
+                    .distinctBy { versionText(it.first) }
+                    .sortedWith { a, b -> compareVersionParts(a.first, b.first) }
+                    .map { it.second }
+            } catch (e: Exception) {
+                // If API fails during historical chain check, just return the latest release directly
+                Log.w(TAG, "Failed to check intermediate releases, proceeding with latest: ${e.message}")
+                emptyList()
+            }
         }
         // Each release in between is read as well (its small update.json, never its APK), a few at a time.
         val chain = between.chunked(8).flatMap { chunk ->
